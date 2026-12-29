@@ -19,9 +19,11 @@ import (
 const generatedAtLayout = "2006-01-02T15:04:05Z"
 
 type validateCommandConfig struct {
-	maxAge        string
-	releaseRef    string
-	timestampFile string
+	maxAge         string
+	releaseRef     string
+	timestampFile  string
+	checkGoModules bool
+	yarnLock       string
 }
 
 type gitRunner func(ctx context.Context, dir string, args ...string) (string, error)
@@ -36,6 +38,16 @@ func buildValidateCommand(cfg *generator.Config) *cli.Command {
 		Name:  "validate",
 		Usage: "Validate that third-party files were generated recently before a release commit",
 		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:        "check-go-modules",
+				Usage:       "Check the committed SBOM against the requirements in go.mod (requires --repo-name)",
+				Destination: &validateCfg.checkGoModules,
+			},
+			&cli.StringFlag{
+				Name:        "yarn-lock",
+				Usage:       "Check the committed SBOM against this Yarn lockfile (requires --repo-name)",
+				Destination: &validateCfg.yarnLock,
+			},
 			&cli.StringFlag{
 				Name:        "max-age",
 				Usage:       "Maximum age as a positive integer followed by m, h, or d (for example 90m, 12h, or 2d)",
@@ -87,11 +99,17 @@ func runValidateCommand(ctx context.Context, cfg *generator.Config, validateCfg 
 		return err
 	}
 
+	if validateCfg.checkGoModules || validateCfg.yarnLock != "" {
+		if err := validateDependencyCoverage(ctx, cfg, validateCfg); err != nil {
+			return err
+		}
+	}
+
 	log.Info().
 		Str("release_ref", validateCfg.releaseRef).
 		Str("age_at_commit", age.String()).
 		Str("max_age", maxAge.String()).
-		Msg("Third-party generation timestamp is valid")
+		Msg("Third-party validation succeeded")
 
 	return nil
 }

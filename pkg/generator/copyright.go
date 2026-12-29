@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -15,17 +16,45 @@ type copyrightEnricher struct {
 	gomodcache         string
 	nodeModulesDir     string
 	pythonSitePackages string
+	corrections        map[string]string
 }
 
-func newCopyrightEnricher(cfg Config) copyrightEnricher {
+func newCopyrightEnricher(cfg Config) (copyrightEnricher, error) {
+	corrections, err := readJSONData[map[string]string]("", "data/copyright-corrections.json")
+	if err != nil {
+		return copyrightEnricher{}, err
+	}
+
 	return copyrightEnricher{
 		gomodcache:         goModCache(),
 		nodeModulesDir:     resolveNodeModulesDir(cfg.NodeModulesDir),
 		pythonSitePackages: cfg.PythonSitePackagesDir,
-	}
+		corrections:        corrections,
+	}, nil
 }
 
 func (e copyrightEnricher) enrich(purl, existing string) string {
+	// Corrections are version-specific. Empty entries identify verified bad
+	// metadata for which a replacement notice has not been established.
+	if correction, ok := e.corrections[canonicalCopyrightPURL(purl)]; ok {
+		if correction != "" {
+			return correction
+		}
+
+		if placeholderCopyright.MatchString(existing) {
+			// Do not infer a copyright owner from npm author metadata.
+			if !strings.HasPrefix(purl, "pkg:golang/") {
+				return ""
+			}
+
+			existing = ""
+		}
+	}
+
+	if !validCopyrightNotice(existing) {
+		existing = ""
+	}
+
 	if existing != "" {
 		return existing
 	}
@@ -43,6 +72,18 @@ func (e copyrightEnricher) enrich(purl, existing string) string {
 }
 
 // ─── Go ──────────────────────────────────────────────────────────────────────
+
+var placeholderCopyright = regexp.MustCompile(`(?i)^Copyright \(c\) (?:\d{4}-\d{2}-\d{2} )?ACME Corp$`)
+
+func canonicalCopyrightPURL(purl string) string {
+	if name, version := GoModuleFromPURL(purl); name != "" {
+		return "pkg:golang/" + name + "@" + version
+	}
+
+	purl, _, _ = strings.Cut(purl, "?")
+
+	return purl
+}
 
 // goModCache returns the Go module cache directory, respecting GOMODCACHE and
 // GOPATH environment variables with the standard fallback to ~/go/pkg/mod.
@@ -62,30 +103,36 @@ func goModCache() string {
 // extractGoCopyrightFromCache looks up the LICENSE file in the Go module cache
 // for the given PURL and returns the first copyright line found.
 func extractGoCopyrightFromCache(gomodcache, purl string) string {
-	if idx := strings.Index(purl, "?"); idx != -1 {
-		purl = purl[:idx]
-	}
-
-	rest, ok := strings.CutPrefix(purl, "pkg:golang/")
-	if !ok {
+	modulePath, version := GoModuleFromPURL(purl)
+	if modulePath == "" {
 		return ""
 	}
 
-	idx := strings.LastIndex(rest, "@")
-	if idx == -1 {
-		return ""
+	dir := filepath.Join(gomodcache, escapeModulePath(modulePath)+"@"+escapeModulePath(version))
+	for _, name := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "COPYRIGHT", "NOTICE"} {
+		if filename := findCaseInsensitiveFile(dir, []string{name}); filename != "" {
+			if notice := firstCopyrightLine(readFileText(filename)); notice != "" {
+				return notice
+			}
+		}
 	}
 
-	// PURL components are percent-encoded (syft emits "+incompatible" as
-	// "%2Bincompatible"); decode before mapping them onto the cache layout.
-	modulePath, version := pathUnescape(rest[:idx]), pathUnescape(rest[idx+1:])
-	if !safeRelPath(modulePath) || !safeRelPath(version) {
-		return ""
+	// Apache's license template may omit the actual notice, which lives in source headers.
+	sources, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, source := range sources {
+		if strings.HasSuffix(source, "_test.go") {
+			continue
+		}
+
+		lines := strings.SplitN(readFileText(source), "\n", 21)
+
+		header := strings.Join(lines[:min(20, len(lines))], "\n")
+		if notice := firstCopyrightLine(header); notice != "" {
+			return notice
+		}
 	}
 
-	licensePath := filepath.Join(gomodcache, escapeModulePath(modulePath)+"@"+escapeModulePath(version), "LICENSE")
-
-	return firstCopyrightLine(readFileText(licensePath))
+	return ""
 }
 
 // escapeModulePath escapes a module path or version for the module cache
@@ -307,13 +354,34 @@ func safeRelPath(s string) bool {
 // (case-insensitive), trimmed of surrounding whitespace.
 func firstCopyrightLine(text string) string {
 	for line := range strings.SplitSeq(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(strings.ToLower(trimmed), "copyright") {
+		trimmed := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "/*"))
+		if strings.HasPrefix(strings.ToLower(trimmed), "copyright ") && validCopyrightNotice(trimmed) {
 			return trimmed
 		}
 	}
 
 	return ""
+}
+
+func validCopyrightNotice(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if lower == "" {
+		return false
+	}
+
+	for _, template := range []string{"[yyyy]", "{yyyy}", "[name of copyright owner]", "{name of copyright owner}", "<date>"} {
+		if strings.Contains(lower, template) {
+			return false
+		}
+	}
+
+	for _, prefix := range []string{"copyright owner", "copyright ownership", "copyright notice", "copyright license", "copyright and"} {
+		if strings.HasPrefix(lower, prefix) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func readFileText(path string) string {

@@ -31,6 +31,50 @@ func TestFirstCopyrightLine_NoMatch(t *testing.T) {
 	assert.Empty(t, firstCopyrightLine("MIT License\n\nPermission is hereby granted..."))
 }
 
+func TestCopyrightTemplatesAndSourceHeaders(t *testing.T) {
+	t.Parallel()
+
+	text := "Copyright License. Subject to the terms...\nCopyright [yyyy] [name of copyright owner]\nCopyright {yyyy} {name of copyright owner}\n// Copyright 2024 Example Authors\n"
+	assert.Equal(t, "Copyright 2024 Example Authors", firstCopyrightLine(text))
+
+	dir := t.TempDir()
+	moduleDir := filepath.Join(dir, "example.org", "module", "v2@v2.0.0")
+	require.NoError(t, os.MkdirAll(moduleDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(moduleDir, "LICENSE"), []byte("Copyright [yyyy] [name of copyright owner]"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(moduleDir, "main.go"), []byte("// Copyright 2024 Example Authors\npackage example\n"), 0o644))
+	assert.Equal(t, "Copyright 2024 Example Authors", extractGoCopyrightFromCache(dir, "pkg:golang/example.org/module@v2.0.0#v2"))
+	assert.Empty(t, extractGoCopyrightFromCache(dir, "pkg:golang/example.org/module@v2.0.0#../../escape"))
+}
+
+func TestNomadAPICorrections(t *testing.T) {
+	t.Parallel()
+
+	enricher, err := newCopyrightEnricher(DefaultConfig())
+	require.NoError(t, err)
+	licenses, err := readJSONData[map[string]string]("", embeddedLicenseCorrectionsPath)
+	require.NoError(t, err)
+
+	purl := "pkg:golang/github.com/hashicorp/nomad@v0.0.0-20231213195942-64e3dca9274b#api"
+	assert.Equal(t, "MPL-2.0", matchLicenseOverride(purl, licenses))
+	assert.Equal(t, "Copyright (c) 2015 HashiCorp, Inc.", enricher.enrich(purl, "Copyright (c) 2020 MariaDB Corporation Ab AND Copyright (c) 2024 IBM Corp."))
+	assert.Empty(t, matchLicenseOverride("pkg:golang/github.com/hashicorp/nomad@v1.9.0", licenses))
+	assert.Equal(t, "Copyright 2019 First Author AND Copyright 2020 Second Author", enricher.enrich("pkg:golang/example.org/module@v1.0.0", "Copyright 2019 First Author AND Copyright 2020 Second Author"))
+}
+
+func TestKnownCopyrightPlaceholders(t *testing.T) {
+	t.Parallel()
+
+	enricher, err := newCopyrightEnricher(DefaultConfig())
+	require.NoError(t, err)
+	enricher.gomodcache = t.TempDir()
+
+	assert.Empty(t, enricher.enrich("pkg:golang/github.com/jcmturner/rpc@v2.0.3#v2", "Copyright (c) Acme Corp"))
+	assert.Empty(t, enricher.enrich("pkg:npm/caniuse-lite@1.0.30001667", "Copyright (c) 2020-01-01 ACME Corp"))
+	assert.Contains(t, enricher.enrich("pkg:npm/doctrine@3.0.0", "Copyright (c) 2023-08-15 ACME Corp"), "JS Foundation")
+	assert.Equal(t, "Copyright 2024 Real Author", enricher.enrich("pkg:golang/github.com/jcmturner/rpc@v2.0.3#v2", "Copyright 2024 Real Author"))
+	assert.Equal(t, "Copyright (c) ACME Corp", enricher.enrich("pkg:golang/example.org/module@v1.0.0", "Copyright (c) ACME Corp"))
+}
+
 // ─── Go ──────────────────────────────────────────────────────────────────────
 
 func TestEscapeModulePath(t *testing.T) {

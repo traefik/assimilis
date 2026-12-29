@@ -7,6 +7,33 @@ import (
 
 var purlRegex = regexp.MustCompile(`^pkg:([^/]+)/(.+)@([^@]+)$`)
 
+// GoModuleFromPURL resolves a Go module path and version, including Aikido subpaths.
+func GoModuleFromPURL(purl string) (string, string) {
+	purl, subpath, _ := strings.Cut(purl, "#")
+	purl, _, _ = strings.Cut(purl, "?")
+
+	rest, ok := strings.CutPrefix(purl, "pkg:golang/")
+	if !ok {
+		return "", ""
+	}
+
+	index := strings.LastIndex(rest, "@")
+	if index < 0 {
+		return "", ""
+	}
+
+	module, version := pathUnescape(rest[:index]), pathUnescape(rest[index+1:])
+	if subpath = strings.Trim(pathUnescape(subpath), "/"); subpath != "" {
+		module += "/" + subpath
+	}
+
+	if !safeRelPath(module) || !safeRelPath(version) {
+		return "", ""
+	}
+
+	return module, version
+}
+
 func shouldIgnorePURL(filters Filters, purl string) bool {
 	if purl == "" {
 		return false
