@@ -2,6 +2,7 @@ package generator
 
 import (
 	"context"
+	"encoding/json"
 	"regexp"
 	"testing"
 
@@ -286,4 +287,18 @@ func TestShouldIgnoreComponent(t *testing.T) {
 	require.True(t, shouldIgnoreComponent(c2, filters))
 	require.True(t, shouldIgnoreComponent(c3, filters))
 	require.False(t, shouldIgnoreComponent(c4, filters))
+}
+
+func TestDefaultSupplierFilter(t *testing.T) {
+	t.Parallel()
+
+	filters, err := readJSONData[Filters]("", embeddedFiltersPath)
+	require.NoError(t, err)
+
+	var yaegi Component
+	require.NoError(t, json.Unmarshal([]byte(`{"name":"github.com/traefik/yaegi","supplier":{"name":"Containous SAS AND Traefik Labs SAS"}}`), &yaegi))
+	require.False(t, shouldIgnoreComponent(yaegi, filters))
+
+	yaegi.Supplier.Name = "Traefik Labs SAS"
+	require.True(t, shouldIgnoreComponent(yaegi, filters))
 }

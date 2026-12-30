@@ -94,6 +94,14 @@ assimilis validate \
   --max-age 2d
 ```
 
+To check the committed SBOM against Go requirements and a Yarn lockfile, run
+
+```bash
+assimilis --repo-name traefik validate --skip-freshness --check-go-modules --yarn-lock webui/yarn.lock
+```
+
+Omit `--skip-freshness` to also check the generation timestamp.
+
 The options can also be configured through environment variables:
 
 | Option             | Environment variable | Default                           |

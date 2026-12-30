@@ -37,6 +37,9 @@ func TestCopyrightTemplatesAndSourceHeaders(t *testing.T) {
 	text := "Copyright License. Subject to the terms...\nCopyright [yyyy] [name of copyright owner]\nCopyright {yyyy} {name of copyright owner}\n// Copyright 2024 Example Authors\n"
 	assert.Equal(t, "Copyright 2024 Example Authors", firstCopyrightLine(text))
 
+	assert.Empty(t, firstCopyrightLine("copyright doctrines of fair use, fair dealing, or other equivalents."))
+	assert.Empty(t, firstCopyrightLine("copyright staring in 2011 when the project was ported over:"))
+
 	dir := t.TempDir()
 	moduleDir := filepath.Join(dir, "example.org", "module", "v2@v2.0.0")
 	require.NoError(t, os.MkdirAll(moduleDir, 0o755))
@@ -46,7 +49,7 @@ func TestCopyrightTemplatesAndSourceHeaders(t *testing.T) {
 	assert.Empty(t, extractGoCopyrightFromCache(dir, "pkg:golang/example.org/module@v2.0.0#../../escape"))
 }
 
-func TestNomadAPICorrections(t *testing.T) {
+func TestGoModuleCorrections(t *testing.T) {
 	t.Parallel()
 
 	enricher, err := newCopyrightEnricher(DefaultConfig())
@@ -58,6 +61,8 @@ func TestNomadAPICorrections(t *testing.T) {
 	assert.Equal(t, "MPL-2.0", matchLicenseOverride(purl, licenses))
 	assert.Equal(t, "Copyright (c) 2015 HashiCorp, Inc.", enricher.enrich(purl, "Copyright (c) 2020 MariaDB Corporation Ab AND Copyright (c) 2024 IBM Corp."))
 	assert.Empty(t, matchLicenseOverride("pkg:golang/github.com/hashicorp/nomad@v1.9.0", licenses))
+
+	assert.Contains(t, enricher.enrich("pkg:golang/github.com/vulcand/oxy@v2.0.3#v2", ""), "Copyright 2017 Mailgun Technologies Inc")
 	assert.Equal(t, "Copyright 2019 First Author AND Copyright 2020 Second Author", enricher.enrich("pkg:golang/example.org/module@v1.0.0", "Copyright 2019 First Author AND Copyright 2020 Second Author"))
 }
 
@@ -95,6 +100,22 @@ func TestExtractGoCopyrightFromCache(t *testing.T) {
 
 	got := extractGoCopyrightFromCache(dir, "pkg:golang/golang.org/x/sync@v0.19.0?goarch=arm64&goos=darwin&type=module")
 	assert.Equal(t, "Copyright 2009 The Go Authors.", got)
+}
+
+func TestAdditionalGoNotices(t *testing.T) {
+	t.Parallel()
+
+	for name, notice := range map[string]string{
+		"NOTICE.txt":  "Copyright 2017-2020 Elasticsearch B.V.",
+		"LICENSE.MIT": "Copyright (c) 2015 Conrad Irwin",
+		"COPYRIGHT":   "©2018-2019 Liquid Web, LLC",
+	} {
+		dir := t.TempDir()
+		module := filepath.Join(dir, "example.org", "dep@v1.0.0")
+		require.NoError(t, os.MkdirAll(module, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(module, name), []byte(notice), 0o644))
+		assert.Equal(t, notice, extractGoCopyrightFromCache(dir, "pkg:golang/example.org/dep@v1.0.0"))
+	}
 }
 
 func TestExtractGoCopyrightFromCache_EscapedPath(t *testing.T) {

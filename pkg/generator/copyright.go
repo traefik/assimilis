@@ -109,7 +109,7 @@ func extractGoCopyrightFromCache(gomodcache, purl string) string {
 	}
 
 	dir := filepath.Join(gomodcache, escapeModulePath(modulePath)+"@"+escapeModulePath(version))
-	for _, name := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "COPYRIGHT", "NOTICE"} {
+	for _, name := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "COPYRIGHT", "NOTICE", "NOTICE.txt", "LICENSE.MIT"} {
 		if filename := findCaseInsensitiveFile(dir, []string{name}); filename != "" {
 			if notice := firstCopyrightLine(readFileText(filename)); notice != "" {
 				return notice
@@ -350,12 +350,13 @@ func safeRelPath(s string) bool {
 	return true
 }
 
-// firstCopyrightLine returns the first line in text that starts with "Copyright"
-// (case-insensitive), trimmed of surrounding whitespace.
+// firstCopyrightLine returns the first notice starting with "Copyright" or ©.
 func firstCopyrightLine(text string) string {
 	for line := range strings.SplitSeq(text, "\n") {
 		trimmed := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "/*"))
-		if strings.HasPrefix(strings.ToLower(trimmed), "copyright ") && validCopyrightNotice(trimmed) {
+
+		isNotice := strings.HasPrefix(strings.ToLower(trimmed), "copyright ") || strings.HasPrefix(trimmed, "©")
+		if isNotice && validCopyrightNotice(trimmed) {
 			return trimmed
 		}
 	}
@@ -375,7 +376,10 @@ func validCopyrightNotice(text string) bool {
 		}
 	}
 
-	for _, prefix := range []string{"copyright owner", "copyright ownership", "copyright notice", "copyright license", "copyright and"} {
+	for _, prefix := range []string{
+		"copyright owner", "copyright ownership", "copyright notice", "copyright license",
+		"copyright and", "copyright doctrines of fair use", "copyright staring in ",
+	} {
 		if strings.HasPrefix(lower, prefix) {
 			return false
 		}

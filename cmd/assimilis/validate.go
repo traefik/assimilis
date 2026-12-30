@@ -19,6 +19,7 @@ import (
 const generatedAtLayout = "2006-01-02T15:04:05Z"
 
 type validateCommandConfig struct {
+	skipFreshness  bool
 	maxAge         string
 	releaseRef     string
 	timestampFile  string
@@ -36,8 +37,13 @@ func buildValidateCommand(cfg *generator.Config) *cli.Command {
 
 	return &cli.Command{
 		Name:  "validate",
-		Usage: "Validate that third-party files were generated recently before a release commit",
+		Usage: "Validate third-party file freshness or SBOM dependency coverage for a release commit",
 		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:        "skip-freshness",
+				Usage:       "Skip the timestamp check when validating Go or Yarn dependencies",
+				Destination: &validateCfg.skipFreshness,
+			},
 			&cli.BoolFlag{
 				Name:        "check-go-modules",
 				Usage:       "Check the committed SBOM against the requirements in go.mod (requires --repo-name)",
@@ -78,6 +84,19 @@ func buildValidateCommand(cfg *generator.Config) *cli.Command {
 func runValidateCommand(ctx context.Context, cfg *generator.Config, validateCfg validateCommandConfig) error {
 	logger.Setup("info")
 
+	checkDependencies := validateCfg.checkGoModules || validateCfg.yarnLock != ""
+	if validateCfg.skipFreshness {
+		if !checkDependencies {
+			return fmt.Errorf("--skip-freshness requires --check-go-modules or --yarn-lock")
+		}
+
+		if strings.TrimSpace(validateCfg.releaseRef) == "" {
+			return fmt.Errorf("--release-ref cannot be empty")
+		}
+
+		return validateDependencyCoverage(ctx, cfg, validateCfg)
+	}
+
 	maxAge, err := parseMaxAge(validateCfg.maxAge)
 	if err != nil {
 		return err
@@ -99,7 +118,7 @@ func runValidateCommand(ctx context.Context, cfg *generator.Config, validateCfg 
 		return err
 	}
 
-	if validateCfg.checkGoModules || validateCfg.yarnLock != "" {
+	if checkDependencies {
 		if err := validateDependencyCoverage(ctx, cfg, validateCfg); err != nil {
 			return err
 		}

@@ -53,7 +53,7 @@ func TestDependencyCoverageUsesCommittedFiles(t *testing.T) {
 	validSBOM := `{"bomFormat":"CycloneDX","components":[{"purl":"pkg:golang/example.org/mod@v2.0.1#v2"},{"purl":"pkg:npm/example@1.0.0"}]}`
 	require.NoError(t, os.WriteFile(sbomPath, []byte(validSBOM), 0o644))
 	require.NoError(t, os.WriteFile("yarn.lock", []byte("# yarn lockfile v1\n\nexample@^1.0.0:\n  version \"1.0.0\"\n"), 0o644))
-	require.NoError(t, os.WriteFile("third_party/.last_generated_at", []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644))
+
 	gitStderr(t, root, "add", ".")
 	gitStderr(t, root, "commit", "-m", "generated")
 
@@ -65,16 +65,24 @@ func TestDependencyCoverageUsesCommittedFiles(t *testing.T) {
 	require.ErrorContains(t, validateLocalGoModule(t.Context(), root, "HEAD", "../external"), "external local Go module")
 	require.ErrorContains(t, validateLocalGoModule(t.Context(), root, "HEAD", "./missing"), "not committed")
 
+	// Dependency-only validation does not require a timestamp.
+	checks.skipFreshness = true
+	require.NoError(t, runValidateCommand(t.Context(), &cfg, checks))
+
 	// A changed working file cannot affect validation of the committed release.
 	require.NoError(t, os.WriteFile(sbomPath, []byte(`{"bomFormat":"CycloneDX","components":[]}`), 0o644))
 	require.NoError(t, validateDependencyCoverage(t.Context(), &cfg, checks))
 
-	gitStderr(t, root, "add", sbomPath)
+	require.NoError(t, os.WriteFile("third_party/.last_generated_at", []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644))
+	gitStderr(t, root, "add", sbomPath, "third_party/.last_generated_at")
 	gitStderr(t, root, "commit", "-m", "wrong branch output")
 	_, err := validateThirdParty(t.Context(), "third_party/.last_generated_at", 12*time.Hour, "HEAD", runGit)
 	require.NoError(t, err)
-	require.ErrorContains(t, validateDependencyCoverage(t.Context(), &cfg, checks), "example.org/mod/v2@v2.0.1")
+	require.ErrorContains(t, runValidateCommand(t.Context(), &cfg, checks), "example.org/mod/v2@v2.0.1")
 
 	checks.checkGoModules = false
-	require.ErrorContains(t, validateDependencyCoverage(t.Context(), &cfg, checks), "example@1.0.0")
+	require.ErrorContains(t, runValidateCommand(t.Context(), &cfg, checks), "example@1.0.0")
+
+	checks.yarnLock = ""
+	require.ErrorContains(t, runValidateCommand(t.Context(), &cfg, checks), "--skip-freshness requires")
 }
