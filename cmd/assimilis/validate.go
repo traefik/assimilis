@@ -19,9 +19,12 @@ import (
 const generatedAtLayout = "2006-01-02T15:04:05Z"
 
 type validateCommandConfig struct {
-	maxAge        string
-	releaseRef    string
-	timestampFile string
+	skipFreshness  bool
+	maxAge         string
+	releaseRef     string
+	timestampFile  string
+	checkGoModules bool
+	yarnLock       string
 }
 
 type gitRunner func(ctx context.Context, dir string, args ...string) (string, error)
@@ -34,8 +37,23 @@ func buildValidateCommand(cfg *generator.Config) *cli.Command {
 
 	return &cli.Command{
 		Name:  "validate",
-		Usage: "Validate that third-party files were generated recently before a release commit",
+		Usage: "Validate third-party file freshness or SBOM dependency coverage for a release commit",
 		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:        "skip-freshness",
+				Usage:       "Skip the timestamp check when validating Go or Yarn dependencies",
+				Destination: &validateCfg.skipFreshness,
+			},
+			&cli.BoolFlag{
+				Name:        "check-go-modules",
+				Usage:       "Check the committed SBOM against the requirements in go.mod (requires --repo-name)",
+				Destination: &validateCfg.checkGoModules,
+			},
+			&cli.StringFlag{
+				Name:        "yarn-lock",
+				Usage:       "Check the committed SBOM against this Yarn lockfile (requires --repo-name)",
+				Destination: &validateCfg.yarnLock,
+			},
 			&cli.StringFlag{
 				Name:        "max-age",
 				Usage:       "Maximum age as a positive integer followed by m, h, or d (for example 90m, 12h, or 2d)",
@@ -66,6 +84,19 @@ func buildValidateCommand(cfg *generator.Config) *cli.Command {
 func runValidateCommand(ctx context.Context, cfg *generator.Config, validateCfg validateCommandConfig) error {
 	logger.Setup("info")
 
+	checkDependencies := validateCfg.checkGoModules || validateCfg.yarnLock != ""
+	if validateCfg.skipFreshness {
+		if !checkDependencies {
+			return fmt.Errorf("--skip-freshness requires --check-go-modules or --yarn-lock")
+		}
+
+		if strings.TrimSpace(validateCfg.releaseRef) == "" {
+			return fmt.Errorf("--release-ref cannot be empty")
+		}
+
+		return validateDependencyCoverage(ctx, cfg, validateCfg)
+	}
+
 	maxAge, err := parseMaxAge(validateCfg.maxAge)
 	if err != nil {
 		return err
@@ -87,11 +118,17 @@ func runValidateCommand(ctx context.Context, cfg *generator.Config, validateCfg 
 		return err
 	}
 
+	if checkDependencies {
+		if err := validateDependencyCoverage(ctx, cfg, validateCfg); err != nil {
+			return err
+		}
+	}
+
 	log.Info().
 		Str("release_ref", validateCfg.releaseRef).
 		Str("age_at_commit", age.String()).
 		Str("max_age", maxAge.String()).
-		Msg("Third-party generation timestamp is valid")
+		Msg("Third-party validation succeeded")
 
 	return nil
 }

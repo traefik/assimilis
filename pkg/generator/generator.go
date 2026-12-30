@@ -147,7 +147,11 @@ func shouldIgnoreComponent(c Component, filters Filters) bool {
 }
 
 func buildModel(ctx context.Context, cfg Config, sbom SBOM, filters Filters, licenseMap, licenseCorrections, spdxNames map[string]string) (Model, error) {
-	enricher := newCopyrightEnricher(cfg)
+	enricher, err := newCopyrightEnricher(cfg)
+	if err != nil {
+		return Model{}, fmt.Errorf("failed to load copyright corrections: %w", err)
+	}
+
 	byLicense, byKey, missing := buildIndex(sbom.Components, filters, licenseMap, licenseCorrections, enricher)
 
 	if len(missing) > 0 {

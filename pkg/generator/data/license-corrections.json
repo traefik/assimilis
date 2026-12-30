@@ -14,6 +14,7 @@
     "pkg:golang/github.com/opencontainers/go-digest": "Apache-2.0 AND CC-BY-SA-4.0",
     "pkg:golang/github.com/ghodss/yaml": "MIT",
     "pkg:golang/github.com/go-acme/tencentclouddnspod": "Apache-2.0",
+    "pkg:golang/github.com/hashicorp/nomad/api@v0.0.0-20231213195942-64e3dca9274b": "MPL-2.0",
     "pkg:golang/github.com/nrdcg/oci-go-sdk": "MIT",
     "pkg:golang/github.com/smartystreets/go-aws-auth": "MIT",
     "pkg:npm/config-chain": "MIT",

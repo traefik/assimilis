@@ -189,11 +189,22 @@ func matchLicenseOverride(purl string, overrides map[string]string) string {
 		return id
 	}
 
+	if module, version := GoModuleFromPURL(purl); module != "" {
+		clean = "pkg:golang/" + module + "@" + version
+		if id, ok := overrides[clean]; ok {
+			return id
+		}
+	}
+
 	// Strip version ("@...") before prefix matching.
 	if idx := strings.LastIndex(clean, "@"); idx != -1 {
 		clean = clean[:idx]
 	}
 
+	return matchLicensePrefix(clean, overrides)
+}
+
+func matchLicensePrefix(clean string, overrides map[string]string) string {
 	// Check whether any override key is a prefix of the version-stripped PURL.
 	// This handles sub-packages and Go major versions embedded in the path
 	// (e.g. key "pkg:golang/github.com/nrdcg/oci-go-sdk" matches
